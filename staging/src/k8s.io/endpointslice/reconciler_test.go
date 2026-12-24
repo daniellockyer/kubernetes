@@ -2482,6 +2482,65 @@ func TestReconcileHeadlessServiceNoPorts(t *testing.T) {
 	expectActions(t, client.Actions(), 1, "list", "endpointslices")
 }
 
+func BenchmarkReconcileEndpoints(b *testing.B) {
+	for _, size := range []int{10, 1000, 10000} {
+		for _, change := range []bool{false, true} {
+			b.Run(fmt.Sprintf("pods=%d/readinessChange=%t", size, change), func(b *testing.B) {
+				logger, ctx := ktesting.NewTestContext(b)
+				svc, _ := newServiceAndEndpointMeta("web", "default")
+				nodes := make([]*corev1.Node, (size+49)/50)
+				for i := range nodes {
+					nodes[i] = &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("node-%d", i)}}
+				}
+				pods := make([]*corev1.Pod, size)
+				for i := range pods {
+					pod := newPod(i, svc.Namespace, true, 1, false)
+					pod.Spec.NodeName = nodes[i/50].Name
+					pod.Status.PodIP = fmt.Sprintf("10.0.%d.%d", i/250, i%250+1)
+					pod.Status.PodIPs[0].IP = pod.Status.PodIP
+					pods[i] = pod
+				}
+
+				client := newClientset()
+				r := newReconciler(client, nodes, 100)
+				if err := r.Reconcile(logger, &svc, pods, nil, time.Time{}); err != nil {
+					b.Fatal(err)
+				}
+				list, err := client.DiscoveryV1().EndpointSlices(svc.Namespace).List(ctx, metav1.ListOptions{})
+				if err != nil {
+					b.Fatal(err)
+				}
+				existing := make([]*discovery.EndpointSlice, len(list.Items))
+				count := 0
+				for i := range list.Items {
+					existing[i] = &list.Items[i]
+					count += len(existing[i].Endpoints)
+				}
+				if count != size {
+					b.Fatalf("got %d endpoints, want %d", count, size)
+				}
+				// Replay the same informer snapshot on every iteration.
+				wantWrites := 0
+				if change {
+					pods[0].Status.Conditions[0].Status = corev1.ConditionFalse
+					wantWrites = 1
+				}
+				b.ReportAllocs()
+				for b.Loop() {
+					client.ClearActions()
+					if err := r.Reconcile(logger, &svc, pods, existing, time.Time{}); err != nil {
+						b.Fatal(err)
+					}
+				}
+				actions := client.Actions()
+				if len(actions) != wantWrites || (change && actions[0].GetVerb() != "update") {
+					b.Fatalf("unexpected actions: %v", actions)
+				}
+			})
+		}
+	}
+}
+
 // Test Helpers
 
 func newReconciler(client *fake.Clientset, nodes []*corev1.Node, maxEndpointsPerSlice int32) *Reconciler {
