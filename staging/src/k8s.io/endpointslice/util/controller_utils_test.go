@@ -811,6 +811,46 @@ func Test_podChanged(t *testing.T) {
 	}
 }
 
+func TestEndpointSetIdentity(t *testing.T) {
+	ep := &discovery.Endpoint{
+		Addresses: []string{"2001:db8::1"},
+		Hostname:  ptr.To("web"),
+		TargetRef: &v1.ObjectReference{Namespace: "ns", Name: "pod"},
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*discovery.Endpoint)
+		match  bool
+	}{
+		{"readiness", func(e *discovery.Endpoint) { e.Conditions.Ready = ptr.To(false) }, true},
+		{"resource version", func(e *discovery.Endpoint) { e.TargetRef.ResourceVersion = "2" }, true},
+		{"address", func(e *discovery.Endpoint) { e.Addresses[0] = "2001:db8::2" }, false},
+		{"hostname", func(e *discovery.Endpoint) { e.Hostname = nil }, false},
+		{"namespace", func(e *discovery.Endpoint) { e.TargetRef.Namespace = "other" }, false},
+		{"pod sharing IP", func(e *discovery.Endpoint) { e.TargetRef.Name = "other" }, false},
+		{"field boundaries", func(e *discovery.Endpoint) { e.TargetRef.Namespace, e.TargetRef.Name = "n", "spod" }, false},
+		{"extra address", func(e *discovery.Endpoint) { e.Addresses = append(e.Addresses, "2001:db8::2") }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			other := ep.DeepCopy()
+			tc.change(other)
+			set := EndpointSet{}.Insert(ep)
+			if got := set.Has(other); got != tc.match {
+				t.Fatalf("Has() = %t, want %t", got, tc.match)
+			}
+		})
+	}
+	a := &discovery.Endpoint{Addresses: []string{"10.0.0.1", "10.0.0.2"}}
+	b := &discovery.Endpoint{Addresses: []string{"10.0.0.2", "10.0.0.1"}}
+	if set := (EndpointSet{}).Insert(a); set.Get(b) != a {
+		t.Error("address order should not affect endpoint identity")
+	}
+	set := EndpointSet{}.Insert(&discovery.Endpoint{})
+	if set.Has(&discovery.Endpoint{Addresses: []string{}}) {
+		t.Error("nil and empty address lists should remain distinct")
+	}
+}
+
 func TestEndpointsEqualBeyondHash(t *testing.T) {
 	tests := []struct {
 		name     string

@@ -18,33 +18,49 @@ package util
 
 import (
 	"sort"
+	"strconv"
+	"strings"
 
 	discovery "k8s.io/api/discovery/v1"
 )
 
-// endpointHash is used to uniquely identify endpoints. Only including addresses
-// and hostnames as unique identifiers allows us to do more in place updates
-// should attributes such as topology or conditions change.
+// endpointHash identifies an endpoint by its addresses, hostname and target
+// namespace/name so changes to topology or conditions can be made in place.
 type endpointHash string
-type endpointHashObj struct {
-	Addresses []string
-	Hostname  string
-	Namespace string
-	Name      string
-}
 
 func hashEndpoint(endpoint *discovery.Endpoint) endpointHash {
-	sort.Strings(endpoint.Addresses)
-	hashObj := endpointHashObj{Addresses: endpoint.Addresses}
+	var hostname, namespace, name string
 	if endpoint.Hostname != nil {
-		hashObj.Hostname = *endpoint.Hostname
+		hostname = *endpoint.Hostname
 	}
 	if endpoint.TargetRef != nil {
-		hashObj.Namespace = endpoint.TargetRef.Namespace
-		hashObj.Name = endpoint.TargetRef.Name
+		namespace = endpoint.TargetRef.Namespace
+		name = endpoint.TargetRef.Name
 	}
 
-	return endpointHash(deepHashObjectToString(hashObj))
+	// The map already hashes strings. Length-prefix each field to keep the
+	// key unambiguous even when a value contains separators (e.g. IPv6).
+	var key strings.Builder
+	if len(endpoint.Addresses) == 1 {
+		// Allow three bytes per length prefix for the common single-address case.
+		key.Grow(len(hostname) + len(namespace) + len(name) + len(endpoint.Addresses[0]) + 4*3)
+	}
+	writeField := func(s string) {
+		key.WriteString(strconv.Itoa(len(s)))
+		key.WriteByte(':')
+		key.WriteString(s)
+	}
+	writeField(hostname)
+	writeField(namespace)
+	writeField(name)
+	if endpoint.Addresses == nil {
+		key.WriteByte('-')
+	}
+	sort.Strings(endpoint.Addresses)
+	for _, address := range endpoint.Addresses {
+		writeField(address)
+	}
+	return endpointHash(key.String())
 }
 
 // EndpointSet provides simple methods for comparing sets of Endpoints.
