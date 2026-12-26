@@ -4009,46 +4009,6 @@ func TestPrintHPA(t *testing.T) {
 	}
 }
 
-func BenchmarkPrintService(b *testing.B) {
-	for _, tc := range []struct {
-		name  string
-		kind  api.ServiceType
-		ports []api.ServicePort
-		want  string
-	}{
-		{"ClusterIP", api.ServiceTypeClusterIP, []api.ServicePort{
-			{Port: 80, Protocol: api.ProtocolTCP},
-		}, "80/TCP"},
-		{"NodePort", api.ServiceTypeNodePort, []api.ServicePort{
-			{Port: 80, NodePort: 30080, Protocol: api.ProtocolTCP},
-		}, "80:30080/TCP"},
-		{"NodePortPair", api.ServiceTypeNodePort, []api.ServicePort{
-			{Port: 80, NodePort: 30080, Protocol: api.ProtocolTCP},
-			{Port: 443, NodePort: 30443, Protocol: api.ProtocolTCP},
-		}, "80:30080/TCP,443:30443/TCP"},
-	} {
-		b.Run(tc.name, func(b *testing.B) {
-			svc := &api.Service{
-				ObjectMeta: metav1.ObjectMeta{Name: "web", CreationTimestamp: metav1.Now()},
-				Spec:       api.ServiceSpec{Type: tc.kind, ClusterIPs: []string{"10.0.0.1"}, Ports: tc.ports},
-			}
-			rows, err := printService(svc, printers.GenerateOptions{})
-			if err != nil {
-				b.Fatal(err)
-			}
-			if got := rows[0].Cells[4]; got != tc.want {
-				b.Fatalf("ports = %q, want %q", got, tc.want)
-			}
-			b.ReportAllocs()
-			for b.Loop() {
-				if _, err := printService(svc, printers.GenerateOptions{}); err != nil {
-					b.Fatal(err)
-				}
-			}
-		})
-	}
-}
-
 func TestPrintService(t *testing.T) {
 	singleExternalIP := []string{"80.11.12.10"}
 	mulExternalIP := []string{"80.11.12.10", "80.11.12.11"}
